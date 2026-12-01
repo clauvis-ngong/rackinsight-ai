@@ -150,7 +150,7 @@ Type `exit` to quit.
 pytest -v
 ```
 
-All 23 tests should pass. They don't call Gemini, so they're free and take about a second.
+All 40 tests should pass. They don't call Gemini, so they're free and take about a second.
 
 ---
 
@@ -190,3 +190,68 @@ All 23 tests should pass. They don't call Gemini, so they're free and take about
 
 - **Clauvis Ngong**, Team Leader and Domain Expert
 - **Het Patel**, Lead Developer
+
+---
+
+## Phase 3: Deployment and Security Enhancements
+
+### Application configuration
+
+- Python 3.12
+- Flask web framework
+- Gunicorn application server
+- Google Gemini 3.5 Flash-Lite
+- JSON-based troubleshooting knowledge base
+
+### Security enhancements
+
+- HTTP Basic Authentication over HTTPS.
+- Protection against unauthorized API access.
+- Authentication configuration validation.
+- Rate limiting of failed authentication attempts.
+- Maximum of 10 failed authentication attempts per minute.
+- Bounded rate-limit storage with a maximum of 4096 keys.
+- Expired rate-limit record cleanup.
+- Secure session cookies and HTTP security headers.
+
+### Automated testing
+
+The Phase 3 test suite contains 40 automated tests:
+
+- 14 knowledge base tests.
+- 9 original web functionality and security tests.
+- 12 authentication tests.
+- 3 authentication abuse protection tests.
+- 2 rate-limit storage protection tests.
+
+Run the tests using:
+
+    RACKINSIGHT_REQUIRE_AUTH=0 python -m pytest -v
+
+### Render deployment
+
+Build command:
+
+    pip install -r requirements.txt
+
+Start command:
+
+    bash deployment/render/start.sh
+
+HTTPS is managed by Render.
+
+Authentication must be enabled in shared environments.
+All credentials must be configured through protected
+environment variables.
+
+### Deployment limitations
+
+- Conversations and rate-limit records are stored in memory.
+- Server restarts reset conversations and rate limits.
+- A single synchronous Gunicorn worker is used.
+- Shared classroom credentials do not provide individual
+  user accountability.
+- Reverse proxies may affect client IP identification.
+- Gemini API availability and quotas affect agent availability.
+- Troubleshooting recommendations require human verification.
+- Only synthetic or authorized non-confidential data may be used.

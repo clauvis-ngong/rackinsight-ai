@@ -16,6 +16,70 @@ load_dotenv()
 app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
 
+# ---- Phase 3: Authentication and access control ----
+
+AUTH_MODE = os.getenv("RACKINSIGHT_REQUIRE_AUTH", "0")
+
+if AUTH_MODE not in ("0", "1"):
+    raise RuntimeError("Invalid authentication configuration.")
+
+AUTH_REQUIRED = AUTH_MODE == "1"
+
+ACCESS_USERNAME = os.getenv("RACKINSIGHT_ACCESS_USERNAME", "")
+ACCESS_PASSWORD = os.getenv("RACKINSIGHT_ACCESS_PASSWORD", "")
+
+if AUTH_REQUIRED and not (ACCESS_USERNAME and ACCESS_PASSWORD):
+    raise RuntimeError("Access credentials are not configured.")
+
+
+@app.before_request
+def require_authentication():
+
+    if not AUTH_REQUIRED:
+        return None
+
+    key = f"auth:{request.remote_addr}"
+
+    # Check whether the client is temporarily blocked.
+    if rate_limited(key, AUTH_LIMIT, record=False):
+        return (
+            "Too many authentication attempts. Try again later.",
+            429,
+            {
+                "Retry-After": str(AUTH_LIMIT[1]),
+                "Cache-Control": "no-store"
+            }
+        )
+
+    auth = request.authorization
+
+    if auth and auth.type == "basic":
+
+        username_valid = secrets.compare_digest(
+            (auth.username or "").encode("utf-8"),
+            ACCESS_USERNAME.encode("utf-8")
+        )
+
+        password_valid = secrets.compare_digest(
+            (auth.password or "").encode("utf-8"),
+            ACCESS_PASSWORD.encode("utf-8")
+        )
+
+        if username_valid and password_valid:
+            return None
+
+        # Record an incorrect credential attempt.
+        rate_limited(key, AUTH_LIMIT)
+
+    return (
+        "Authentication required.",
+        401,
+        {
+            "WWW-Authenticate": 'Basic realm="RackInsight AI"',
+            "Cache-Control": "no-store"
+        }
+    )
+
 # Session cookie only sent over HTTPS, hidden from JavaScript, not sent to other sites
 app.config.update(
     SESSION_COOKIE_SECURE=True,
@@ -29,21 +93,56 @@ MAX_MESSAGE_CHARS = 2000      # longest message a technician can send
 MAX_TURNS = 40                # messages per conversation before a reset is required
 MAX_SESSIONS = 200            # conversations kept in memory at once
 CHAT_LIMIT = (20, 60)         # 20 messages per 60 seconds per user
+AUTH_LIMIT = (10, 60)
+MAX_RATE_LIMIT_KEYS = 4096
 
 SESSIONS = {}                 # session id -> {"agent": AgentSession, "turns": int}
 _hits = defaultdict(deque)    # rate-limit key -> timestamps of recent requests
 
 
-def rate_limited(key, limit):
-    """Return True if this key has used up its allowance in the time window."""
+def rate_limited(key, limit, *, record=True):
+    """Check and enforce a bounded rate limit."""
+
     max_hits, window = limit
-    now = time.time()
-    hits = _hits[key]
-    while hits and hits[0] < now - window:
+    now = time.monotonic()
+
+    hits = _hits.get(key)
+
+    if hits is None:
+
+        # Remove expired entries when storage is full.
+        if len(_hits) >= MAX_RATE_LIMIT_KEYS:
+
+            longest_window = max(
+                CHAT_LIMIT[1],
+                AUTH_LIMIT[1],
+                window
+            )
+
+            for old_key, timestamps in list(_hits.items()):
+                if not timestamps or (
+                    timestamps[-1] <= now - longest_window
+                ):
+                    del _hits[old_key]
+
+        # Reject new keys if storage remains full.
+        if len(_hits) >= MAX_RATE_LIMIT_KEYS:
+            return True
+
+        if not record:
+            return False
+
+        hits = _hits[key]
+
+    while hits and hits[0] <= now - window:
         hits.popleft()
+
     if len(hits) >= max_hits:
         return True
-    hits.append(now)
+
+    if record:
+        hits.append(now)
+
     return False
 
 
